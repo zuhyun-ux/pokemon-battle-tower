@@ -8,14 +8,31 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,maxHp:p.maxHp,moves:p.moves.map(m=>m.key)})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
 function modelFor(id){return state.models.get(id)||''}
 function sprite(p){return p.art||p.sprite||''}
-function modelViewer(el,url){el.src=url||'';el.style.display=url?'block':'none';}
+function modelViewer(el,url){
+ const picker=$(el.id==='allyModel'?'allyAnimation':'foeAnimation');
+ el.style.display=url?'block':'none';
+ if(!url){el.removeAttribute('src');picker.innerHTML='<option>3D 모델 없음</option>';return}
+ if(el.getAttribute('src')===url)return;
+ picker.innerHTML='<option>모델 로딩 중...</option>';
+ el.addEventListener('error',()=>{picker.innerHTML='<option>모델 로드 실패</option>';},{once:true});
+ el.addEventListener('load',()=>{
+  const names=el.availableAnimations||[];picker.innerHTML='';
+  if(!names.length){picker.innerHTML='<option>포함된 애니메이션 없음</option>';return}
+  names.forEach(name=>{const o=document.createElement('option');o.value=name;o.textContent=name;picker.appendChild(o)});
+  const idle=names.find(n=>/idle|wait|stand|breath/i.test(n))||names[0];
+  el.animationName=idle;picker.value=idle;el.autoplay=true;
+ },{once:true});
+ el.setAttribute('src',url);
+}
+function bindAnimationPicker(id,modelId){$(id).addEventListener('change',()=>{$(modelId).animationName=$(id).value;$(modelId).autoplay=true;});}
+bindAnimationPicker('allyAnimation','allyModel');bindAnimationPicker('foeAnimation','foeModel');
 async function loadData(){
  $('dexStatus').textContent='포켓몬 도감과 3D 모델 목록을 연결하고 있어요...';
  const saved=JSON.parse(localStorage.getItem('pbt-save')||'null');
- try{const [listRes,modelRes]=await Promise.all([fetch(API+'/pokemon?limit=1025'),fetch(MODEL_API)]);
+ try{const [listRes,modelResult]=await Promise.all([fetch(API+'/pokemon?limit=1025'),fetch(MODEL_API).catch(()=>null)]);
  if(!listRes.ok)throw Error('PokéAPI 연결 실패');
  const list=await listRes.json();state.dex=list.results.map((p,i)=>({id:i+1,name:p.name,url:p.url}));
- if(modelRes.ok){const d=await modelRes.json();for(const p of (d.pokemon||d)){const f=p.forms?.find(x=>x.formName==='regular')||p.forms?.[0];if(f?.model)state.models.set(p.id,f.model)}}
+ if(modelResult?.ok){const d=await modelResult.json();for(const p of (d.pokemon||d)){const f=p.forms?.find(x=>x.formName==='regular')||p.forms?.[0];if(f?.model)state.models.set(p.id,f.model)}}
  const ids=saved?.team?.map(x=>x.id)||initial;
  state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p)state.team.push(p)}
  if(!state.team.length)for(const id of initial)state.team.push(await fetchPokemon(id));
@@ -31,10 +48,18 @@ async function fetchPokemon(id){
  const types=raw.types.map(x=>x.type.name);
  const stats={};raw.stats.forEach(s=>stats[s.stat.name]=s.base_stat);
  const moves=raw.moves.map(x=>x.move.name).slice(0,70);
- const chosen=selectMoves(raw.moves);
+ const chosen=await selectMoves(raw.moves);
  return {id:raw.id,name,english:raw.name,types,level:50,maxHp:Math.floor((stats.hp*2+31+63)*.5)+60,hp:Math.floor((stats.hp*2+31+63)*.5)+60,atk:stats.attack,def:stats.defense,spd:stats.speed,moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
 }
-function selectMoves(raw){const candidates=raw.map(x=>x.move.name);const preferred=candidates.filter(n=>['tackle','quick-attack','scratch','vine-whip','razor-leaf','ember','flamethrower','water-gun','bubble-beam','thunderbolt','bite','gust','headbutt','swift','shadow-ball','psychic','ice-beam','earthquake','iron-tail'].includes(n));const picks=[...new Set(preferred)].slice(-4);while(picks.length<4)picks.push(candidates[picks.length%Math.max(1,candidates.length)]||'tackle');return picks.map(key=>makeMove(key))}
+async function selectMoves(raw){
+ const pool=raw.filter(x=>x.version_group_details?.some(v=>v.level_learned_at>0));
+ const picks=pool.slice(-4);
+ const keys=picks.length?picks.map(x=>x.move.name):['tackle'];
+ return await Promise.all(keys.map(async key=>{try{
+  const d=await fetch(API+'/move/'+key).then(r=>r.json());
+  return {key,name:d.names?.find(n=>n.language.name==='ko')?.name||moveFallback[key]?.[0]||key,type:d.type.name,power:d.power||0,accuracy:d.accuracy||100,pp:d.pp||10,damageClass:d.damage_class.name};
+ }catch{return makeMove(key)}}));
+}
 function makeMove(key){const n=moveFallback[key]||[key.replaceAll('-',' '), 'normal',55];return {key,name:n[0],type:n[1],power:n[2]}}
 function render(){const p=state.team[state.active];$('bp').textContent='BP '+state.bp;$('shopBP').textContent=state.bp;$('record').textContent='연승 '+state.streak+' · FLOOR '+(state.streak+1);if(p){$('allyName').textContent=p.name;$('allyHp').textContent='HP '+p.hp+' / '+p.maxHp;$('allyBar').style.width=(100*p.hp/p.maxHp)+'%';modelViewer($('allyModel'),modelFor(p.id));$('allyModel').alt=p.name}
  const f=state.foe;$('foeName').textContent=f?.name||'상대 대기 중';$('foeHp').textContent=f?'HP '+f.hp+' / '+f.maxHp:'배틀을 시작하세요';$('foeBar').style.width=f?(100*f.hp/f.maxHp)+'%':'100%';modelViewer($('foeModel'),f?modelFor(f.id):'');
