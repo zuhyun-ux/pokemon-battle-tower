@@ -1,6 +1,6 @@
 const API='https://pokeapi.co/api/v2',MODEL_API='https://pokemon-3d-api.onrender.com/v1/pokemon';
 const $=id=>document.getElementById(id),KR='ko';
-const state={dex:[],models:new Map(),team:[],active:0,foe:null,bp:0,streak:0,round:0,busy:false,loaded:false};
+const state={dex:[],models:new Map(),typeChart:new Map(),team:[],active:0,foe:null,bp:0,streak:0,round:0,busy:false,loaded:false};
 const initial=[1,4,7];
 const typeKR={normal:'노말',fire:'불꽃',water:'물',electric:'전기',grass:'풀',ice:'얼음',fighting:'격투',poison:'독',ground:'땅',flying:'비행',psychic:'에스퍼',bug:'벌레',rock:'바위',ghost:'고스트',dragon:'드래곤',dark:'악',steel:'강철',fairy:'페어리'};
 const moveFallback={tackle:['몸통박치기','normal',40],vinewhip:['덩굴채찍','grass',45],razorleaf:['잎날가르기','grass',55],ember:['불꽃세례','fire',40],flamethrower:['화염방사','fire',90],watergun:['물대포','water',40],bubblebeam:['거품광선','water',65],quickattack:['전광석화','normal',40],thunderbolt:['10만볼트','electric',90],scratch:['할퀴기','normal',40],gust:['바람일으키기','flying',40],bite:['물기','dark',60]};
@@ -36,6 +36,7 @@ async function loadData(){
  try{const [listRes,modelResult]=await Promise.all([fetch(API+'/pokemon?limit=1025'),fetch(MODEL_API).catch(()=>null)]);
  if(!listRes.ok)throw Error('PokéAPI 연결 실패');
  const list=await listRes.json();state.dex=list.results.map((p,i)=>({id:i+1,name:p.name,url:p.url}));
+ await Promise.all(Object.keys(typeKR).map(async t=>{try{const d=await fetch(API+'/type/'+t).then(r=>r.json());const rel={};for(const x of d.damage_relations.double_damage_to)rel[x.name]=2;for(const x of d.damage_relations.half_damage_to)rel[x.name]=.5;for(const x of d.damage_relations.no_damage_to)rel[x.name]=0;state.typeChart.set(t,rel)}catch{}}));
  if(modelResult?.ok){const d=await modelResult.json();for(const p of (d.pokemon||d)){const f=p.forms?.find(x=>x.formName==='regular')||p.forms?.[0];if(f?.model)state.models.set(p.id,f.model)}}
  const ids=saved?.team?.map(x=>x.id)||initial;
  state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p)state.team.push(p)}
@@ -53,11 +54,11 @@ async function fetchPokemon(id){
  const stats={};raw.stats.forEach(s=>stats[s.stat.name]=s.base_stat);
  const moves=raw.moves.map(x=>x.move.name).slice(0,70);
  const chosen=await selectMoves(raw.moves);
- return {id:raw.id,name,english:raw.name,types,level:50,maxHp:Math.floor((stats.hp*2+31+63)*.5)+60,hp:Math.floor((stats.hp*2+31+63)*.5)+60,atk:stats.attack,def:stats.defense,spd:stats.speed,moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
+ return {id:raw.id,name,english:raw.name,types,level:50,maxHp:Math.floor((stats.hp*2+31+63)*.5)+60,hp:Math.floor((stats.hp*2+31+63)*.5)+60,atk:stats.attack,def:stats.defense,spa:stats['special-attack'],spd:stats.speed,spdDef:stats['special-defense'],moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
 }
 async function selectMoves(raw){
- const pool=raw.filter(x=>x.version_group_details?.some(v=>v.level_learned_at>0));
- const picks=pool.slice(-4);
+ const pool=raw.filter(x=>x.version_group_details?.some(v=>v.level_learned_at>0)).sort((a,b)=>Math.max(...b.version_group_details.map(v=>v.level_learned_at))-Math.max(...a.version_group_details.map(v=>v.level_learned_at)));
+ const picks=pool.slice(0,4);
  const keys=picks.length?picks.map(x=>x.move.name):['tackle'];
  return await Promise.all(keys.map(async key=>{try{
   const d=await fetch(API+'/move/'+key).then(r=>r.json());
@@ -78,12 +79,42 @@ async function addPokemon(id){if(state.team.length>=3)return log('파티는 최�
 function log(s){$('log').textContent=s}
 function enemy(){const pool=[4,7,10,16,25,39,52,58,63,74,92,133,147,175,252,255,258,387,495,498,501,650,653,656,722,725,728,810,813,816,906,909,912];return pool[Math.floor(Math.random()*pool.length)]}
 async function startBattle(){if(state.foe)return log('이미 배틀 중이에요.');state.busy=true;const id=enemy();state.foe=await fetchPokemon(id);if(state.foe){state.foe.level=50+Math.floor(state.round/2);state.foe.maxHp+=state.round*2;state.foe.hp=state.foe.maxHp;state.foe.atk+=Math.floor(state.round/2);log('야생의 '+state.foe.name+'이(가) 나타났다!');render()}state.busy=false}
-const effectiveness={fire:{grass:2,ice:2,bug:2,steel:2,water:.5,fire:.5,rock:.5,dragon:.5},water:{fire:2,ground:2,rock:2,water:.5,grass:.5,dragon:.5},grass:{water:2,ground:2,rock:2,fire:.5,grass:.5,flying:.5,bug:.5,dragon:.5,steel:.5},electric:{water:2,flying:2,electric:.5,grass:.5,dragon:.5,ground:0},normal:{rock:.5,steel:.5,ghost:0},ice:{grass:2,ground:2,flying:2,dragon:2,fire:.5,water:.5,ice:.5,steel:.5}};
-function damage(att,def,m){let mult=1;for(const t of def.types)mult*=effectiveness[m.type]?.[t]??1;const stab=att.types.includes(m.type)?1.5:1;return Math.max(0,Math.floor((((2*att.level/5+2)*m.power*att.atk/Math.max(1,def.def))/50+2)*mult*stab*(.85+Math.random()*.15)))}
-async function attack(i){if(!state.foe||state.busy)return;state.busy=true;const p=state.team[state.active],m=p.moves[i],f=state.foe,d=damage(p,f,m);f.hp=Math.max(0,f.hp-d);showFx(m.type);log(p.name+'의 '+m.name+'! '+d+'의 데미지!');render();await sleep(950);if(f.hp<=0){state.streak++;state.round++;const reward=state.round%10===0?50:10;state.bp+=reward;state.foe=null;state.busy=false;save();render();log('승리! BP '+reward+' 획득! '+(state.round%10===0?'보스 층 돌파!':''));return}
- const em=f.moves[Math.floor(Math.random()*f.moves.length)],hit=damage(f,p,em);p.hp=Math.max(0,p.hp-hit);showFx(em.type);log(f.name+'의 '+em.name+'! '+hit+'의 데미지를 받았다.');await sleep(800);
- if(p.hp<=0){const next=state.team.findIndex((x,j)=>j!==state.active&&x.hp>0);if(next>=0){state.active=next;log(p.name+'은(는) 쓰러졌다! '+state.team[next].name+' 출전!')}else{state.streak=0;state.round=0;state.team.forEach(x=>x.hp=x.maxHp);log('파티가 전투 불능! 파티 HP를 회복하고 다시 도전하세요.')}}
- state.busy=false;save();render();}
+function damage(att,def,m){
+ let mult=1;for(const t of def.types)mult*=state.typeChart.get(m.type)?.[t]??1;
+ const stab=att.types.includes(m.type)?1.5:1;
+ const physical=m.damageClass==='physical';
+ const attackStat=physical?att.atk:att.spa;
+ const defenseStat=physical?def.def:def.spdDef;
+ const base=Math.floor((((2*att.level/5+2)*m.power*attackStat/Math.max(1,defenseStat))/50)+2);
+ return {amount:Math.max(1,Math.floor(base*mult*stab*(.85+Math.random()*.15))),mult};
+}
+async function attack(i){
+ if(!state.foe||state.busy)return;
+ const p=state.team[state.active],f=state.foe,m=p.moves[i];if(!m)return;
+ state.busy=true;
+ const order=p.spd>=f.spd?[[p,f,m,true],[f,p,null,false]]:[[f,p,null,false],[p,f,m,true]];
+ let message='';
+ for(const [att,def,move,isPlayer] of order){
+  if(att.hp<=0||def.hp<=0)continue;
+  let chosen=move;
+  if(!isPlayer)chosen=att.moves[Math.floor(Math.random()*att.moves.length)];
+  if(Math.random()*100>(chosen.accuracy??100)){message=att.name+'의 '+chosen.name+'! 하지만 빗나갔다!';log(message);await sleep(550);continue}
+  const result=damage(att,def,chosen);def.hp=Math.max(0,def.hp-result.amount);
+  showFx(chosen.type);
+  const effectivenessText=result.mult===0?'효과가 없는 것 같다...':result.mult>1?'효과가 굉장했다!':result.mult<1?'효과가 별로인 듯하다...':'';
+  message=att.name+'의 '+chosen.name+'! '+result.amount+' 데미지. '+effectivenessText;
+  log(message);render();await sleep(700);
+ }
+ if(state.foe.hp<=0){
+  state.streak++;state.round++;const reward=state.round%10===0?50:10;state.bp+=reward;state.foe=null;state.busy=false;save();render();log('승리! BP '+reward+' 획득! '+(state.round%10===0?'보스 층 돌파!':''));return;
+ }
+ if(p.hp<=0){
+  const next=state.team.findIndex((x,j)=>j!==state.active&&x.hp>0);
+  if(next>=0){state.active=next;log(p.name+'은(는) 쓰러졌다! '+state.team[next].name+' 출전!')}
+  else{state.streak=0;state.round=0;state.team.forEach(x=>x.hp=x.maxHp);state.foe=null;log('파티가 전투 불능! 파티 HP를 회복하고 다시 도전하세요.')}
+ }
+ state.busy=false;save();render();
+}
 function showFx(type){const fx=$('battleFx');fx.className='fx '+type;fx.textContent=({fire:'🔥',water:'💧',grass:'🍃',electric:'⚡',ice:'❄️',psychic:'✨',normal:'💥'})[type]||'💥';setTimeout(()=>{fx.className='';fx.textContent=''},700)}
 function renderShop(){const goods=[['상처약','출전 포켓몬 HP 50 회복',20],['고급상처약','파티 전원 HP 50 회복',45],['풀회복약','파티 전원 완전 회복',80]];$('shopGrid').innerHTML=goods.map((g,i)=>'<article class="shop-card"><h3>'+g[0]+'</h3><p>'+g[1]+'</p><b>'+g[2]+' BP</b><button data-buy="'+i+'">교환하기</button></article>').join('');document.querySelectorAll('[data-buy]').forEach(b=>b.onclick=()=>{const i=+b.dataset.buy;if(state.bp<goods[i][2])return log('BP가 부족합니다.');state.bp-=goods[i][2];if(i===0){const p=state.team[state.active];p.hp=Math.min(p.maxHp,p.hp+50)}if(i===1)state.team.forEach(p=>p.hp=Math.min(p.maxHp,p.hp+50));if(i===2)state.team.forEach(p=>p.hp=p.maxHp);save();render();log(goods[i][0]+'을(를) 사용했어요!')})}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');$(b.dataset.tab).classList.add('active')});
