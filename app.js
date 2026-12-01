@@ -8,6 +8,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,moves:p.moves.map(m=>m.key),nature:p.nature,ivs:p.ivs,evs:p.evs,ability:p.ability,item:p.item})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
 function calcHP(base,level,iv=31,ev=0){return Math.floor(((2*base+iv+Math.floor(ev/4))*level)/100)+level+10;}
 function calcStat(base,level,iv=31,ev=0){return Math.floor((Math.floor(((2*base+iv+Math.floor(ev/4))*level)/100)+5));}
+function refreshTrainedStats(p){
+ if(!p.baseStats)return;
+ const mods={'외로움':['atk','def'],'고집':['atk','spa'],'개구쟁이':['atk','spd'],'용감':['atk','spe'],'대담':['def','atk'],'의젓':['def','spa'],'무사태평':['def','spe'],'촐랑':['def','spd'],'조심':['spa','atk'],'의젓함':['spa','def'],'냉정':['spa','spe'],'덜렁':['spa','spd'],'차분':['spd','atk'],'신중':['spd','spa'],'건방':['spd','spe'],'얌전':['spd','def'],'겁쟁이':['spe','atk'],'성급':['spe','def'],'명랑':['spe','spa'],'천진난만':['spe','spd']};
+ const pair=mods[p.nature]||[];
+ const calc=(key)=>{let v=calcStat(p.baseStats[key==='spe'?'speed':({atk:'attack',def:'defense',spa:'special-attack',spd:'special-defense'}[key])],p.level,p.ivs[key],p.evs[key]);if(pair[0]===key)v=Math.floor(v*1.1);if(pair[1]===key)v=Math.floor(v*.9);return v};
+ p.maxHp=calcHP(p.baseStats.hp,p.level,p.ivs.hp,p.evs.hp);p.atk=calc('atk');p.def=calc('def');p.spa=calc('spa');p.spdDef=calc('spd');p.spd=calc('spe');p.hp=Math.min(p.hp,p.maxHp);
+}
 function modelFor(id){return state.models.get(id)||''}
 function sprite(p){return p.art||p.sprite||''}
 function modelViewer(el,url){
@@ -81,10 +88,10 @@ document.querySelectorAll('.team-card').forEach((card,i)=>{
   details.className='training-details';summary.textContent='상세 육성 설정';details.appendChild(summary);
   const box=document.createElement('div');box.className='training-box';
   const select=(label,values,current,fn)=>{const wrap=document.createElement('label');wrap.textContent=label+' ';const s=document.createElement('select');values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;o.selected=v===current;s.appendChild(o)});s.onchange=()=>fn(s.value);wrap.appendChild(s);box.appendChild(wrap)};
-  select('성격',['노력','외로움','고집','개구쟁이','용감','대담','온순','의젓','촐랑','무사태평','조심','수줍음','얌전','덜렁','차분','신중','건방','꼼꼼','냉정','겁쟁이','성급','명랑','천진난만','성실'],p.nature||'성실',v=>{p.nature=v;save()});
+  select('성격',['노력','외로움','고집','개구쟁이','용감','대담','온순','의젓','촐랑','무사태평','조심','수줍음','얌전','덜렁','차분','신중','건방','꼼꼼','냉정','겁쟁이','성급','명랑','천진난만','성실'],p.nature||'성실',v=>{p.nature=v;refreshTrainedStats(p);save()});
   select('특성',p.abilities||[p.ability],p.ability,v=>{p.ability=v;save()});
   select('지닌 도구',['없음','먹다남은음식','생명의구슬','구애머리띠','구애안경','구애스카프','기합의띠','돌격조끼','풍선'],p.item||'없음',v=>{p.item=v;save()});
-  [['hp','HP'],['atk','공격'],['def','방어'],['spa','특공'],['spd','특방'],['spe','스피드']].forEach(([key,label])=>{const row=document.createElement('div');row.className='training-row';row.innerHTML='<span>'+label+'</span>';['ivs','evs'].forEach(kind=>{const input=document.createElement('input');input.type='number';input.min='0';input.max=kind==='ivs'?'31':'252';input.value=p[kind]?.[key]??(kind==='ivs'?31:0);input.title=kind==='ivs'?'IV':'EV';input.onchange=()=>{p[kind][key]=Math.max(0,Math.min(+input.max,+input.value||0));if(kind==='evs'){const total=Object.values(p.evs).reduce((a,b)=>a+b,0);if(total>510)p.evs[key]=Math.max(0,p.evs[key]-(total-510));p.evs[key]=Math.floor(p.evs[key]/4)*4;}save()};row.appendChild(input)});box.appendChild(row)});
+  [['hp','HP'],['atk','공격'],['def','방어'],['spa','특공'],['spd','특방'],['spe','스피드']].forEach(([key,label])=>{const row=document.createElement('div');row.className='training-row';row.innerHTML='<span>'+label+'</span>';['ivs','evs'].forEach(kind=>{const input=document.createElement('input');input.type='number';input.min='0';input.max=kind==='ivs'?'31':'252';input.value=p[kind]?.[key]??(kind==='ivs'?31:0);input.title=kind==='ivs'?'IV':'EV';input.onchange=()=>{p[kind][key]=Math.max(0,Math.min(+input.max,+input.value||0));if(kind==='evs'){const total=Object.values(p.evs).reduce((a,b)=>a+b,0);if(total>510)p.evs[key]=Math.max(0,p.evs[key]-(total-510));p.evs[key]=Math.floor(p.evs[key]/4)*4;}refreshTrainedStats(p);save()};row.appendChild(input)});box.appendChild(row)});
   p.moves.forEach((m,j)=>select('기술 '+(j+1),p.learnset||[m.key],m.key,async v=>{const d=await fetch(API+'/move/'+v).then(r=>r.json()).catch(()=>null);if(d)p.moves[j]={key:d.name,name:d.names?.find(n=>n.language.name==='ko')?.name||d.name,type:d.type.name,power:d.power||0,accuracy:d.accuracy||100,pp:d.pp||10,damageClass:d.damage_class.name};save();render()}));
   details.appendChild(box);card.querySelector('div')?.appendChild(details);
  });
