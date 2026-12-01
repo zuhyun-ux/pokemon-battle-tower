@@ -19,6 +19,7 @@ function mountModel(side,p){
  const el=getModelElement(side),fallback=getFallback(side),url=p?modelFor(p.id):'';
  const old=side==='ally'?state.allyModelId:state.foeModelId;
  if(side==='ally')state.allyModelId=p?.id||0;else state.foeModelId=p?.id||0;
+ if(!p||old!==p.id){const wrap=document.querySelector('.'+side+'-wrap');wrap?.classList.remove('attacking','hit','entering','fainting','celebrating')}
  fallback.src=p?.art||'';fallback.alt=p?.name||'';
  if(!p){el.removeAttribute('src');el.style.display='none';fallback.style.display='none';return}
  if(url){
