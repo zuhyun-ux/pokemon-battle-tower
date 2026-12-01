@@ -9,12 +9,16 @@ function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.
 function modelFor(id){return state.models.get(id)||''}
 function sprite(p){return p.art||p.sprite||''}
 function modelViewer(el,url){
- const picker=$(el.id==='allyModel'?'allyAnimation':'foeAnimation');
+ const isAlly=el.id==='allyModel';
+ const picker=$(isAlly?'allyAnimation':'foeAnimation');
+ const fallback=$(isAlly?'allyFallback':'foeFallback');
+ const p=isAlly?state.team[state.active]:state.foe;
+ fallback.src=p?.art||'';fallback.style.display=p?.art?'block':'none';
  el.style.display=url?'block':'none';
- if(!url){el.removeAttribute('src');picker.innerHTML='<option>3D 모델 없음</option>';return}
+ if(!url){el.removeAttribute('src');picker.innerHTML='<option>3D 모델 없음 · 이미지 표시</option>';return}
  if(el.getAttribute('src')===url)return;
  picker.innerHTML='<option>모델 로딩 중...</option>';
- el.addEventListener('error',()=>{picker.innerHTML='<option>모델 로드 실패</option>';},{once:true});
+ el.addEventListener('error',()=>{picker.innerHTML='<option>모델 로드 실패 · 이미지 표시</option>';el.style.display='none';fallback.style.display=p?.art?'block':'none';},{once:true});
  el.addEventListener('load',()=>{
   const names=el.availableAnimations||[];picker.innerHTML='';
   if(!names.length){picker.innerHTML='<option>포함된 애니메이션 없음</option>';return}
