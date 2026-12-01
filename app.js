@@ -5,7 +5,7 @@ const initial=[1,4,7];
 const typeKR={normal:'노말',fire:'불꽃',water:'물',electric:'전기',grass:'풀',ice:'얼음',fighting:'격투',poison:'독',ground:'땅',flying:'비행',psychic:'에스퍼',bug:'벌레',rock:'바위',ghost:'고스트',dragon:'드래곤',dark:'악',steel:'강철',fairy:'페어리'};
 const moveFallback={tackle:['몸통박치기','normal',40],vinewhip:['덩굴채찍','grass',45],razorleaf:['잎날가르기','grass',55],ember:['불꽃세례','fire',40],flamethrower:['화염방사','fire',90],watergun:['물대포','water',40],bubblebeam:['거품광선','water',65],quickattack:['전광석화','normal',40],thunderbolt:['10만볼트','electric',90],scratch:['할퀴기','normal',40],gust:['바람일으키기','flying',40],bite:['물기','dark',60]};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,moves:p.moves.map(m=>m.key)})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
+function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,moves:p.moves.map(m=>m.key),nature:p.nature,ivs:p.ivs,evs:p.evs,ability:p.ability,item:p.item})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
 function calcHP(base,level){return Math.floor(((2*base+31+Math.floor(63/4))*level)/100)+level+10;}
 function modelFor(id){return state.models.get(id)||''}
 function sprite(p){return p.art||p.sprite||''}
@@ -40,7 +40,7 @@ async function loadData(){
  await Promise.all(Object.keys(typeKR).map(async t=>{try{const d=await fetch(API+'/type/'+t).then(r=>r.json());const rel={};for(const x of d.damage_relations.double_damage_to)rel[x.name]=2;for(const x of d.damage_relations.half_damage_to)rel[x.name]=.5;for(const x of d.damage_relations.no_damage_to)rel[x.name]=0;state.typeChart.set(t,rel)}catch{}}));
  if(modelResult?.ok){const d=await modelResult.json();for(const p of (d.pokemon||d)){const f=p.forms?.find(x=>x.formName==='regular')||p.forms?.[0];if(f?.model)state.models.set(p.id,f.model)}}
  const ids=saved?.team?.map(x=>x.id)||initial;
- state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p){const old=saved?.team?.find(x=>x.id===id);if(old){p.level=old.level||50;p.maxHp=calcHP(p.baseHp,p.level);p.hp=Math.min(p.maxHp,old.hp??p.maxHp);if(old.moves?.length)p.moves=old.moves.map(k=>makeMove(k));}state.team.push(p)}}
+ state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p){const old=saved?.team?.find(x=>x.id===id);if(old){p.level=old.level||50;p.nature=old.nature||'성실';p.ivs={...p.ivs,...old.ivs};p.evs={...p.evs,...old.evs};p.ability=old.ability||p.ability;p.item=old.item||'없음';p.maxHp=calcHP(p.baseHp,p.level,p.ivs.hp,p.evs.hp);p.hp=Math.min(p.maxHp,old.hp??p.maxHp);if(old.moves?.length)p.moves=old.moves.map(k=>makeMove(k));}state.team.push(p)}}
  if(!state.team.length)for(const id of initial)state.team.push(await fetchPokemon(id));
  if(saved){state.active=Math.min(saved.active||0,state.team.length-1);state.bp=saved.bp||0;state.streak=saved.streak||0;state.round=saved.round||0}
  state.loaded=true;$('dexStatus').textContent='도감 연결 완료 · '+state.dex.length+'마리 · 3D 모델 '+state.models.size+'개 연결';
@@ -55,7 +55,7 @@ async function fetchPokemon(id){
  const stats={};raw.stats.forEach(s=>stats[s.stat.name]=s.base_stat);
  const moves=raw.moves.map(x=>x.move.name).slice(0,70);
  const chosen=await selectMoves(raw.moves);
- const maxHp=calcHP(stats.hp,50);return {id:raw.id,name,english:raw.name,types,level:50,baseHp:stats.hp,maxHp,hp:maxHp,atk:stats.attack,def:stats.defense,spa:stats['special-attack'],spd:stats.speed,spdDef:stats['special-defense'],moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
+ const maxHp=calcHP(stats.hp,50);return {id:raw.id,name,english:raw.name,types,level:50,baseHp:stats.hp,maxHp,hp:maxHp,atk:stats.attack,def:stats.defense,spa:stats['special-attack'],spd:stats.speed,spdDef:stats['special-defense'],nature:'성실',ivs:{hp:31,atk:31,def:31,spa:31,spd:31,spe:31},evs:{hp:0,atk:0,def:0,spa:0,spd:0,spe:0},ability:raw.abilities[0]?.ability.name||'',abilities:raw.abilities.map(x=>x.ability.name),item:'없음',moves:chosen,learnset:raw.moves.map(x=>x.move.name),art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
 }
 async function selectMoves(raw){
  const pool=raw.filter(x=>x.version_group_details?.some(v=>v.level_learned_at>0)).sort((a,b)=>Math.max(...b.version_group_details.map(v=>v.level_learned_at))-Math.max(...a.version_group_details.map(v=>v.level_learned_at)));
