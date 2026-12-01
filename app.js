@@ -31,16 +31,28 @@ function mountModel(side,p){
   }else if(old!==p.id){const clips=el.availableAnimations||[];const idle=clips.find(n=>/idle|wait|stand|breath/i.test(n))||clips[0];if(idle){el.animationName=idle;el.autoplay=true}}
  }else{el.style.display='none';fallback.style.display='block'}
 }
-async function playMotion(side,kind){
+function findClip(clips,patterns){for(const pattern of patterns){const found=clips.find(n=>pattern.test(n));if(found)return found}return null}
+async function playMotion(side,kind,move=null){
  const p=side==='ally'?state.team[state.active]:state.foe;if(!p)return;
  const el=getModelElement(side),wrap=document.querySelector('.'+side+'-wrap'),clips=el.availableAnimations||[];
- const patterns=kind==='attack'?/attack|atk|hit|move|action|skill/i:kind==='hit'?/hit|damage|hurt|flinch/i:/idle|wait|stand|breath/i;
- const clip=clips.find(n=>patterns.test(n));
- if(clip){el.animationName=clip;el.autoplay=true;el.currentTime=0}
- if(wrap){wrap.classList.remove('attacking','hit');void wrap.offsetWidth;wrap.classList.add(kind==='attack'?'attacking':kind==='hit'?'hit':'');}
- if(kind==='attack')await sleep(520);else await sleep(300);
- if(clip&&kind!=='idle'){const idle=clips.find(n=>/idle|wait|stand|breath/i.test(n));if(idle){el.animationName=idle;el.autoplay=true}}
- if(wrap)wrap.classList.remove('attacking','hit');
+ const choices={
+  idle:[/^battle idle$/i,/^idle$/i,/idle variation/i,/idle|wait|stand|breath/i],
+  entry:[/jump up/i,/appeal/i,/battle idle/i,/idle/i],
+  attack:move?.damageClass==='physical'?[/^attack 1$/i,/^attack 2$/i,/attack/i,/ranged attack/i]:[/^ranged attack 1$/i,/^ranged attack 2$/i,/attack/i],
+  hit:[/^damage 1$/i,/^damage 2$/i,/^damage 3$/i,/damage|hurt|flinch/i],
+  faint:[/^down$/i,/damage 3/i,/damage/i],
+  victory:[/^happy$/i,/appeal/i,/roar/i,/idle/i]
+ };
+ const clip=findClip(clips,choices[kind]||choices.idle);
+ if(clip){el.pause?.();el.animationName=clip;el.currentTime=0;el.autoplay=true;el.play?.()}
+ if(wrap){wrap.classList.remove('attacking','hit','entering','fainting','celebrating');void wrap.offsetWidth;const cls={attack:'attacking',hit:'hit',entry:'entering',faint:'fainting',victory:'celebrating'}[kind];if(cls)wrap.classList.add(cls)}
+ const duration={attack:move?.damageClass==='physical'?720:820,hit:440,entry:900,faint:900,victory:1100,idle:250}[kind]||500;
+ await sleep(duration);
+ if(kind!=='idle'&&kind!=='faint'){
+  const idle=findClip(clips,choices.idle);
+  if(idle){el.pause?.();el.animationName=idle;el.currentTime=0;el.autoplay=true;el.play?.()}
+ }
+ if(wrap&&kind!=='faint')wrap.classList.remove('attacking','hit','entering','celebrating');
 }
 async function loadData(){
  $('dexStatus').textContent='전국도감 및 3D 모델 데이터를 연결하고 있습니다...';
@@ -103,7 +115,7 @@ function renderDex(){
 }
 async function addPokemon(id){if(state.foe)return toast('배틀 중에는 파티를 변경할 수 없습니다.');if(state.team.length>=6)return toast('파티는 최대 6마리입니다.');if(state.team.some(p=>p.id===id))return toast('이미 파티에 있는 포켓몬입니다.');toast('포켓몬 데이터를 불러오는 중...');const p=await fetchPokemon(id);if(!p)return toast('포켓몬을 불러오지 못했습니다.');state.team.push(p);save();renderAll();toast(p.name+'을(를) 파티에 추가했습니다.')}
 function enemyId(){let id;do{id=1+Math.floor(Math.random()*1025)}while(state.team.some(p=>p.id===id));return id}
-async function startBattle(){if(state.foe||state.busy)return;state.busy=true;log('상대 트레이너가 포켓몬을 준비하고 있습니다...');const id=enemyId();const f=await fetchPokemon(id);if(f){const boss=state.floor%10===0;f.level=Math.min(100,50+Math.floor(state.floor/2)+(boss?8:0));recalc(f,false);state.foe=f;log((boss?'보스 트레이너의 ':'상대의 ')+f.name+'이(가) 나타났다!');renderBattle()}else log('상대 포켓몬을 불러오지 못했습니다.');state.busy=false}
+async function startBattle(){if(state.foe||state.busy)return;state.busy=true;log('상대 트레이너가 포켓몬을 준비하고 있습니다...');const id=enemyId();const f=await fetchPokemon(id);if(f){const boss=state.floor%10===0;f.level=Math.min(100,50+Math.floor(state.floor/2)+(boss?8:0));recalc(f,false);state.foe=f;log((boss?'보스 트레이너의 ':'상대의 ')+f.name+'이(가) 나타났다!');renderBattle();await playMotion('foe','entry');await playMotion('ally','idle')}else log('상대 포켓몬을 불러오지 못했습니다.');state.busy=false}
 function damage(att,def,m){
  if(!m.power||m.damageClass==='status')return {amount:0,mult:1};
  let mult=1;for(const t of def.types)mult*=state.types.get(m.type)?.[t]??1;
@@ -115,10 +127,15 @@ function damage(att,def,m){
  const random=.85+Math.random()*.15;
  return {amount:mult===0?0:Math.max(1,Math.floor(base*mult*stab*itemMult*random)),mult};
 }
-function showFx(type){const el=$('battleFx');el.textContent=({fire:'🔥',water:'💦',grass:'🍃',electric:'⚡',ice:'❄️',psychic:'✨',rock:'🪨',ground:'💥',dragon:'🐉',fairy:'✦',ghost:'👻',normal:'💥'})[type]||'✦';el.classList.remove('pop');void el.offsetWidth;el.classList.add('pop')}
+function showFx(type,move=null){
+ const el=$('battleFx'),arena=document.querySelector('.stage-sky');
+ const symbols={fire:'🔥',water:'💧',grass:'🍃',electric:'⚡',ice:'❄️',psychic:'✦',rock:'🪨',ground:'💥',dragon:'🐉',fairy:'✨',ghost:'👻',normal:'✴️',fighting:'💢',poison:'☠️',bug:'🟢',steel:'⚙️',dark:'🌑',flying:'🌪️'};
+ el.textContent=symbols[type]||'✦';el.className='battle-fx pop '+(move?.damageClass==='physical'?'physical-fx':'special-fx');
+ if(arena){arena.classList.remove('impact-shake');void arena.offsetWidth;arena.classList.add('impact-shake');setTimeout(()=>arena.classList.remove('impact-shake'),420)}
+}
 function applyStatus(target,m){if(m.damageClass!=='status')return '';const k=m.key;if(k==='thunder-wave'&&!target.types.includes('ground'))target.status='paralysis';else if(k==='will-o-wisp'&&!target.types.includes('fire'))target.status='burn';else if(['toxic','poison-powder'].includes(k))target.status='poison';else if(['sleep-powder','hypnosis','spore'].includes(k))target.status='sleep';else return '';return target.name+'에게 상태 변화가 발생했다!'}
 async function useMove(att,def,m,side){
- await playMotion(side,'attack');showFx(m.type);
+ await playMotion(side,'attack',m);showFx(m.type,m);
  if(Math.random()*100>(m.accuracy??100)){log(att.name+'의 '+m.name+'! 하지만 빗나갔다!');return}
  const status=applyStatus(def,m);if(status){log(status);await sleep(500);return}
  const result=damage(att,def,m);def.hp=Math.max(0,def.hp-result.amount);await playMotion(side==='ally'?'foe':'ally','hit');
@@ -130,8 +147,8 @@ async function attack(index){
  const fm=f.moves[Math.floor(Math.random()*f.moves.length)]||{name:'몸통박치기',key:'tackle',type:'normal',power:40,accuracy:100,damageClass:'physical'};
  const first=p.spd>=f.spd?[[p,f,m,'ally'],[f,p,fm,'foe']]:[[f,p,fm,'foe'],[p,f,m,'ally']];
  for(const [att,def,move,side] of first){if(att.hp<=0||def.hp<=0)continue;await useMove(att,def,move,side);if(f.hp<=0||p.hp<=0)break}
- if(f.hp<=0){state.streak++;state.wins++;state.best=Math.max(state.best,state.streak);const reward=state.floor%10===0?60:12;state.bp+=reward;state.floor++;state.foe=null;save();renderAll();log('승리! '+reward+' BP 획득. 다음 층으로 이동할 수 있습니다.');state.busy=false;return}
- if(p.hp<=0){const next=state.team.findIndex((x,i)=>i!==state.active&&x.hp>0);if(next>=0){state.active=next;log(p.name+'이(가) 쓰러졌다! '+state.team[next].name+' 출전!')}else{state.streak=0;state.floor=1;state.foe=null;state.team.forEach(x=>x.hp=x.maxHp);log('파티가 전투 불능! 파티를 회복하고 다시 도전하세요.')}}save();renderAll();state.busy=false;
+ if(f.hp<=0){await playMotion('foe','faint');await playMotion('ally','victory');state.streak++;state.wins++;state.best=Math.max(state.best,state.streak);const reward=state.floor%10===0?60:12;state.bp+=reward;state.floor++;state.foe=null;save();renderAll();log('승리! '+reward+' BP 획득. 다음 층으로 이동할 수 있습니다.');state.busy=false;return}
+ if(p.hp<=0){await playMotion('ally','faint');const next=state.team.findIndex((x,i)=>i!==state.active&&x.hp>0);if(next>=0){state.active=next;log(p.name+'이(가) 쓰러졌다! '+state.team[next].name+' 출전!')}else{state.streak=0;state.floor=1;state.foe=null;state.team.forEach(x=>x.hp=x.maxHp);log('파티가 전투 불능! 파티를 회복하고 다시 도전하세요.')}}save();renderAll();state.busy=false;
 }
 function switchPokemon(){if(!state.foe)return toast('배틀 중에만 교체할 수 있습니다.');const next=state.team.findIndex((p,i)=>i!==state.active&&p.hp>0);if(next<0)return toast('교체할 수 있는 포켓몬이 없습니다.');state.active=next;renderAll();log(state.team[next].name+' 출전!')}
 function healActive(){if(!state.foe)return toast('배틀 중에만 사용할 수 있습니다.');if(state.bp<10)return toast('BP가 부족합니다.');const p=state.team[state.active];if(p.hp===p.maxHp)return toast('이미 HP가 가득 찼습니다.');state.bp-=10;p.hp=Math.min(p.maxHp,p.hp+Math.floor(p.maxHp*.35));save();renderAll();log(p.name+'의 HP를 회복했습니다.')}
