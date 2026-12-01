@@ -5,7 +5,8 @@ const initial=[1,4,7];
 const typeKR={normal:'노말',fire:'불꽃',water:'물',electric:'전기',grass:'풀',ice:'얼음',fighting:'격투',poison:'독',ground:'땅',flying:'비행',psychic:'에스퍼',bug:'벌레',rock:'바위',ghost:'고스트',dragon:'드래곤',dark:'악',steel:'강철',fairy:'페어리'};
 const moveFallback={tackle:['몸통박치기','normal',40],vinewhip:['덩굴채찍','grass',45],razorleaf:['잎날가르기','grass',55],ember:['불꽃세례','fire',40],flamethrower:['화염방사','fire',90],watergun:['물대포','water',40],bubblebeam:['거품광선','water',65],quickattack:['전광석화','normal',40],thunderbolt:['10만볼트','electric',90],scratch:['할퀴기','normal',40],gust:['바람일으키기','flying',40],bite:['물기','dark',60]};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,maxHp:p.maxHp,moves:p.moves.map(m=>m.key)})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
+function save(){localStorage.setItem('pbt-save',JSON.stringify({team:state.team.map(p=>({id:p.id,level:p.level,hp:p.hp,moves:p.moves.map(m=>m.key)})),active:state.active,bp:state.bp,streak:state.streak,round:state.round}));}
+function calcHP(base,level){return Math.floor(((2*base+31+Math.floor(63/4))*level)/100)+level+10;}
 function modelFor(id){return state.models.get(id)||''}
 function sprite(p){return p.art||p.sprite||''}
 function modelViewer(el,url){
@@ -39,7 +40,7 @@ async function loadData(){
  await Promise.all(Object.keys(typeKR).map(async t=>{try{const d=await fetch(API+'/type/'+t).then(r=>r.json());const rel={};for(const x of d.damage_relations.double_damage_to)rel[x.name]=2;for(const x of d.damage_relations.half_damage_to)rel[x.name]=.5;for(const x of d.damage_relations.no_damage_to)rel[x.name]=0;state.typeChart.set(t,rel)}catch{}}));
  if(modelResult?.ok){const d=await modelResult.json();for(const p of (d.pokemon||d)){const f=p.forms?.find(x=>x.formName==='regular')||p.forms?.[0];if(f?.model)state.models.set(p.id,f.model)}}
  const ids=saved?.team?.map(x=>x.id)||initial;
- state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p)state.team.push(p)}
+ state.team=[];for(const id of ids.slice(0,3)){const p=await fetchPokemon(id);if(p){const old=saved?.team?.find(x=>x.id===id);if(old){p.level=old.level||50;p.maxHp=calcHP(p.baseHp,p.level);p.hp=Math.min(p.maxHp,old.hp??p.maxHp);if(old.moves?.length)p.moves=old.moves.map(k=>makeMove(k));}state.team.push(p)}}
  if(!state.team.length)for(const id of initial)state.team.push(await fetchPokemon(id));
  if(saved){state.active=Math.min(saved.active||0,state.team.length-1);state.bp=saved.bp||0;state.streak=saved.streak||0;state.round=saved.round||0}
  state.loaded=true;$('dexStatus').textContent='도감 연결 완료 · '+state.dex.length+'마리 · 3D 모델 '+state.models.size+'개 연결';
@@ -54,7 +55,7 @@ async function fetchPokemon(id){
  const stats={};raw.stats.forEach(s=>stats[s.stat.name]=s.base_stat);
  const moves=raw.moves.map(x=>x.move.name).slice(0,70);
  const chosen=await selectMoves(raw.moves);
- return {id:raw.id,name,english:raw.name,types,level:50,maxHp:Math.floor((stats.hp*2+31+63)*.5)+60,hp:Math.floor((stats.hp*2+31+63)*.5)+60,atk:stats.attack,def:stats.defense,spa:stats['special-attack'],spd:stats.speed,spdDef:stats['special-defense'],moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
+ const maxHp=calcHP(stats.hp,50);return {id:raw.id,name,english:raw.name,types,level:50,baseHp:stats.hp,maxHp,hp:maxHp,atk:stats.attack,def:stats.defense,spa:stats['special-attack'],spd:stats.speed,spdDef:stats['special-defense'],moves:chosen,art:raw.sprites.other?.['official-artwork']?.front_default||raw.sprites.front_default,sprite:raw.sprites.front_default};
 }
 async function selectMoves(raw){
  const pool=raw.filter(x=>x.version_group_details?.some(v=>v.level_learned_at>0)).sort((a,b)=>Math.max(...b.version_group_details.map(v=>v.level_learned_at))-Math.max(...a.version_group_details.map(v=>v.level_learned_at)));
@@ -73,7 +74,7 @@ function render(){const p=state.team[state.active];$('bp').textContent='BP '+sta
 function renderTeam(){$('teamGrid').innerHTML=state.team.map((p,i)=>'<article class="team-card '+(i===state.active?'selected':'')+'"><img src="'+sprite(p)+'" alt="'+p.name+'"><div><b>'+p.name+'</b><small>#'+String(p.id).padStart(3,'0')+' · '+p.types.map(t=>typeKR[t]||t).join(' / ')+'</small><label>레벨 <input type="number" min="1" max="100" value="'+p.level+'" data-level="'+i+'"></label><button data-active="'+i+'">출전 포켓몬</button><button class="remove" data-remove="'+i+'">파티에서 제외</button></div></article>').join('');
  document.querySelectorAll('[data-active]').forEach(b=>b.onclick=()=>{state.active=+b.dataset.active;render()});
  document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{if(state.team.length===1)return log('최소 한 마리는 파티에 있어야 해요.');state.team.splice(+b.dataset.remove,1);state.active=0;save();render()});
- document.querySelectorAll('[data-level]').forEach(el=>el.onchange=()=>{const p=state.team[+el.dataset.level];p.level=Math.max(1,Math.min(100,+el.value||50));p.maxHp=Math.floor(p.maxHp*(p.level/50));p.hp=Math.min(p.hp,p.maxHp);save();render()});}
+ document.querySelectorAll('[data-level]').forEach(el=>el.onchange=()=>{const p=state.team[+el.dataset.level];p.level=Math.max(1,Math.min(100,+el.value||50));const oldMax=p.maxHp;p.maxHp=calcHP(p.baseHp,p.level);p.hp=Math.min(p.maxHp,Math.round(p.hp/oldMax*p.maxHp));save();render()});}
 function renderDex(){const q=$('dexSearch').value.trim().toLowerCase();const items=state.dex.filter(p=>p.name.includes(q)||p.id.toString()===q||p.name.includes(q)).slice(0,90);$('dexGrid').innerHTML=items.map(p=>'<button class="dex-card" data-add="'+p.id+'"><img loading="lazy" src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/'+p.id+'.png" alt=""><span>#'+String(p.id).padStart(3,'0')+'</span><b>'+p.name+'</b></button>').join('');document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>addPokemon(+b.dataset.add));}
 async function addPokemon(id){if(state.team.length>=3)return log('파티는 최대 3마리까지 구성할 수 있어요.');if(state.team.some(p=>p.id===id))return log('이미 파티에 있는 포켓몬이에요.');log('포켓몬 데이터를 불러오는 중...');const p=await fetchPokemon(id);if(!p)return log('포켓몬을 불러오지 못했어요.');state.team.push(p);save();render();log(p.name+'을(를) 파티에 추가했어요!');}
 function log(s){$('log').textContent=s}
